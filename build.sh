@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds StreamFM.app into /Applications (or the folder given as the first argument): a menu bar app that plays 24/7 YouTube music streams, sound only. Claude FM is the default station.
+# Builds StreamFM.app into /Applications (or the folder given as the first argument): a menu bar app that plays live focus and chill music streams from YouTube and internet radio, sound only. Claude FM is the default station.
 # Click the menu bar icon to play or pause. Right click (or Control click) for more options.
 # Needs only Apple's Command Line Tools (xcode-select --install).
 set -euo pipefail
@@ -82,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     var radioBrowser: [Station] = []
     var radioPlayer: AVPlayer?
     var radioObservers: [NSKeyValueObservation] = []
+    var radioRecovery: DispatchWorkItem?   // reconnects a radio stream that dropped while playing
     var randomChoices: [Station]?   // set while a random pick is being tried
     var surpriseTries = 0
     var pendingStream: Station?      // an added stream, saved once it plays live
@@ -166,17 +167,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         return true
     }
 
+    // MARK: Weekly checks
+
+    /// Whether a weekly check should go online now. `reachedKey` holds when it last got through,
+    /// `triedKey` when it last tried. Once it gets through it waits a week. If it could not get
+    /// through (no internet, server down), it tries again at most once a day, not every time.
+    func isDue(reachedKey: String, triedKey: String) -> Bool {
+        let now = Date()
+        if let reached = defaults.object(forKey: reachedKey) as? Date,
+           now.timeIntervalSince(reached) < 7 * 24 * 3600 { return false }
+        if let tried = defaults.object(forKey: triedKey) as? Date,
+           now.timeIntervalSince(tried) < 24 * 3600 { return false }
+        return true
+    }
+
     /// Fetches the latest station list from GitHub once a week, or straight away when a station
     /// fails to play. Live streams sometimes restart under a new link; the list on GitHub follows them.
     func refreshStations(force: Bool = false) {
-        if !force, let last = defaults.object(forKey: "stationsFetched") as? Date,
-           Date().timeIntervalSince(last) < 7 * 24 * 3600 { return }
-        defaults.set(Date(), forKey: "stationsFetched")
+        if !force && !isDue(reachedKey: "stationsFetched", triedKey: "stationsTried") { return }
+        defaults.set(Date(), forKey: "stationsTried")
         var request = URLRequest(url: stationsURL)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         URLSession.shared.dataTask(with: request) { data, response, _ in
             guard let data = data, (response as? HTTPURLResponse)?.statusCode == 200 else { return }
             DispatchQueue.main.async {
+                self.defaults.set(Date(), forKey: "stationsFetched")
                 let before = self.videoID
                 guard self.use(data) else { return }
                 self.defaults.set(data, forKey: "stationsJSON")
@@ -439,9 +454,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     func refreshRadioBrowser(fetch: Bool = true) {
         if let data = defaults.data(forKey: "radioBrowserJSON"),
            let saved = try? JSONDecoder().decode([Station].self, from: data) { radioBrowser = saved }
-        guard fetch else { return }
-        if let last = defaults.object(forKey: "radioBrowserFetched") as? Date,
-           Date().timeIntervalSince(last) < 7 * 24 * 3600, !radioBrowser.isEmpty { return }
+        guard fetch, isDue(reachedKey: "radioBrowserFetched", triedKey: "radioBrowserTried") else { return }
+        defaults.set(Date(), forKey: "radioBrowserTried")
         fetchRadioBrowser(servers: radioBrowserServers)
     }
 
@@ -470,6 +484,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
         group.notify(queue: .main) {
             guard reached else { self.fetchRadioBrowser(servers: Array(servers.dropFirst())); return }
+            // A server answered, so this week's check is done, even if nothing suitable came back.
+            self.defaults.set(Date(), forKey: "radioBrowserFetched")
             var seen = Set<String>()
             var list: [Station] = []
             for r in found where r.lastcheckok != 0 && r.url_resolved.hasPrefix("http")
@@ -482,7 +498,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             guard !list.isEmpty else { return }
             self.radioBrowser = Array(list.prefix(60))
             self.defaults.set(try? JSONEncoder().encode(self.radioBrowser), forKey: "radioBrowserJSON")
-            self.defaults.set(Date(), forKey: "radioBrowserFetched")
         }
     }
 
@@ -510,12 +525,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     @objc func installUpdateFromMenu() { if let u = availableUpdate { installUpdate(u) } }
 
-    /// Runs the automatic update check if the last one was a week or more ago.
+    /// Runs the automatic update check if the last one that reached GitHub was a week or more ago.
     func weeklyUpdateCheck() {
-        let defaults = UserDefaults.standard
-        let last = defaults.object(forKey: "lastUpdateCheck") as? Date ?? .distantPast
-        guard Date().timeIntervalSince(last) >= 7 * 24 * 3600 else { return }
-        defaults.set(Date(), forKey: "lastUpdateCheck")
+        guard isDue(reachedKey: "lastUpdateCheck", triedKey: "updateCheckTried") else { return }
+        defaults.set(Date(), forKey: "updateCheckTried")
         checkForUpdates(userInitiated: false)
     }
 
@@ -540,6 +553,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 }
             }
             DispatchQueue.main.async {
+                if reached { self.defaults.set(Date(), forKey: "lastUpdateCheck") }
                 self.availableUpdate = found
                 if let update = found {
                     let skipped = UserDefaults.standard.string(forKey: "skippedVersion") == update.version
@@ -959,9 +973,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     // MARK: Internet radio
 
+    /// Connects to a radio station. Nothing connects until you press play: a paused station
+    /// has no player at all, and play always starts a fresh connection.
     func startRadio(_ s: Station, play: Bool) {
         stopRadio()
-        guard let url = URL(string: s.id) else { return }
+        guard play, let url = URL(string: s.id) else { return }
         let item = AVPlayerItem(url: url)
         let player = AVPlayer(playerItem: item)
         radioObservers = [
@@ -973,10 +989,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             },
         ]
         radioPlayer = player
-        if play { player.play() }
+        player.play()
     }
 
     func stopRadio() {
+        radioRecovery?.cancel()
+        radioRecovery = nil
         radioObservers.forEach { $0.invalidate() }
         radioObservers = []
         radioPlayer?.pause()
@@ -984,7 +1002,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     func radioStatusChanged(_ player: AVPlayer) {
-        guard player === radioPlayer, player.timeControlStatus == .playing, !isPlaying else { return }
+        guard player === radioPlayer else { return }
+        guard player.timeControlStatus == .playing else {
+            // The stream dropped or stalled while playing (pressing pause clears wantsToPlay first).
+            // Show it as not playing, and reconnect if it has not come back by itself.
+            if isPlaying && wantsToPlay {
+                setPlaying(false)
+                scheduleRadioRecovery()
+            }
+            return
+        }
+        radioRecovery?.cancel()
+        radioRecovery = nil
+        guard !isPlaying else { return }
         setPlaying(true)
         randomChoices = nil
         if let added = pendingStream {
@@ -993,6 +1023,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             myStreams = myStreams.filter { $0.key != added.key } + [Station(key: added.key, name: name, id: added.id, mood: nil)]
         }
         updateTooltip()
+    }
+
+    /// Gives a dropped radio stream 10 seconds to come back by itself, then connects again once.
+    /// If that does not play either, the usual start check says the station isn't answering.
+    func scheduleRadioRecovery() {
+        radioRecovery?.cancel()
+        let recovery = DispatchWorkItem { [weak self] in
+            guard let self = self, self.wantsToPlay, !self.isPlaying,
+                  let s = self.currentStation, s.isRadio else { return }
+            self.startRadio(s, play: true)
+            self.scheduleStartCheck()
+        }
+        radioRecovery = recovery
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: recovery)
     }
 
     func scheduleStartCheck() {
@@ -1011,7 +1055,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     func pause() {
         wantsToPlay = false
         startCheck?.cancel()
-        radioPlayer?.pause()
+        stopRadio()   // disconnects too; play connects afresh to what is on now
         webView.evaluateJavaScript("fmPause()")
         setPlaying(false)
     }
@@ -1100,7 +1144,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             switchTo(known.key)
             return
         }
-        let key = "my-\(radio ? String(abs(id.hashValue)) : id)"
+        // The key comes from the link itself, so the same stream always gets the same key.
+        let key = "my-\(id)"
         pendingStream = Station(key: key, name: label.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), id: id, mood: nil)
         myStreams = myStreams.filter { $0.key != key } + [pendingStream!]
         randomChoices = nil
@@ -1137,7 +1182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         return nil
     }
 
-    // Keyboard shortcuts for the Change Stream box (not shown, as there is no Dock icon).
+    // Keyboard shortcuts for the Add Stream… and Rename… boxes (not shown, as there is no Dock icon).
     private func buildHiddenMainMenu() {
         let main = NSMenu()
         let editItem = NSMenuItem()
