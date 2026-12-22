@@ -100,6 +100,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         set { defaults.set(newValue, forKey: "stationKey") }
     }
 
+    /// The station StreamFM opens on, chosen with Make Default Station. Claude FM until you choose one.
+    var defaultKey: String {
+        get { defaults.string(forKey: "defaultStationKey") ?? "claude-fm" }
+        set { defaults.set(newValue == "claude-fm" ? nil : newValue, forKey: "defaultStationKey") }
+    }
+
+    /// Opens on the default station. Older versions opened on the last station played,
+    /// so the first time, that station becomes the default and nothing changes for you.
+    func applyDefaultStation() {
+        if !defaults.bool(forKey: "defaultStationSet") {
+            defaults.set(true, forKey: "defaultStationSet")
+            if defaults.string(forKey: "defaultStationKey") == nil, station(stationKey) != nil {
+                defaultKey = stationKey
+            }
+        }
+        if station(defaultKey) == nil { defaultKey = "claude-fm" }   // a default that no longer exists
+        stationKey = defaultKey
+    }
+
     /// Streams added with Add Stream…, saved on this Mac.
     var myStreams: [Station] {
         get { (defaults.data(forKey: "myStreams")).flatMap { try? JSONDecoder().decode([Station].self, from: $0) } ?? [] }
@@ -261,7 +280,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         if let added = pendingStream {
             pendingStream = nil
             myStreams = myStreams.filter { $0.key != added.key }
-            stationKey = previousKey ?? "claude-fm"
+            stationKey = previousKey ?? defaultKey
             loadPlayer()
             let alert = NSAlert()
             alert.messageText = notLive ? "That isn't a live stream" : "That stream won't play"
@@ -339,6 +358,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             myStreams = myStreams + [s]
         } else if key.hasPrefix("rb-") {
             myStreams = myStreams.filter { $0.key != key }
+            if defaultKey == key { defaultKey = "claude-fm" }   // it may drop out of Radio Browser's list
         } else if key.hasPrefix("my-") {
             let alert = NSAlert()
             alert.messageText = "Remove \(name(of: key)) from your favourites?"
@@ -349,7 +369,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             myStreams = myStreams.filter { $0.key != key }
             customNames[key] = nil
-            if stationKey == key { stationKey = "claude-fm"; reconnect() }
+            if defaultKey == key { defaultKey = "claude-fm" }
+            if stationKey == key { stationKey = defaultKey; reconnect() }
         } else if favouriteKeys.contains(key) {
             favouriteKeys = favouriteKeys.filter { $0 != key }
         } else {
@@ -401,6 +422,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         NSWorkspace.shared.open(url)
     }
 
+    /// StreamFM opens on this station from now on.
+    @objc func makeDefaultStation(_ sender: NSMenuItem) {
+        guard let key = sender.representedObject as? String else { return }
+        // Radio Browser's list changes week to week, so keep the station by saving it to Favourites.
+        if key.hasPrefix("rb-"), !isFavourite(key), let s = station(key) { myStreams = myStreams + [s] }
+        defaultKey = key
+    }
+
     @objc func renameStation(_ sender: NSMenuItem) {
         guard let key = sender.representedObject as? String else { return }
         let alert = NSAlert()
@@ -432,6 +461,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
         add(isFavourite(key) ? "Remove from Favourites" : "Add to Favourites", #selector(toggleFavourite(_:)))
         if isFavourite(key) { add("Rename…", #selector(renameStation(_:))) }
+        if key == defaultKey {
+            let isDefault = NSMenuItem(title: "Default Station", action: nil, keyEquivalent: "")
+            isDefault.state = .on
+            isDefault.isEnabled = false
+            menu.addItem(isDefault)
+        } else {
+            add("Make Default Station", #selector(makeDefaultStation(_:)))
+            menu.items.last?.toolTip = "StreamFM opens on this station"
+        }
         add(excludedKeys.contains(key) ? "Add Back to Random Choices" : "Remove from Random Choices", #selector(toggleRandom(_:)))
         if let s = station(key) {
             if !s.isRadio { add("Open in YouTube", #selector(openInYouTube(_:))) }
@@ -665,6 +703,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         if offerMoveToApplications() { return }
         migrateFromClaudeFM()
         loadStations()
+        refreshRadioBrowser(fetch: false)   // the saved list, so Surprise Me has it straight away
+        applyDefaultStation()
 
         let config = WKWebViewConfiguration()
         config.mediaTypesRequiringUserActionForPlayback = []
@@ -704,7 +744,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             // Give the Wi-Fi a moment to reconnect after waking.
             DispatchQueue.main.asyncAfter(deadline: .now() + 30) { self.weeklyChecks() }
         }
-        refreshRadioBrowser(fetch: false)   // the saved list, so Surprise Me has it straight away
     }
 
     /// The update check, the station list and the Radio Browser list, each at most once a week.

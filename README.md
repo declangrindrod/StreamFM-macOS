@@ -37,7 +37,7 @@
   <tr><td>🔁 <b>Reconnect</b></td><td>If the stream stalls, reconnect from the menu without quitting.</td></tr>
   <tr><td>📡 <b>Stations</b></td><td>Claude FM, other well known 24/7 YouTube streams and SomaFM's internet radio channels, kept up to date from this repository.</td></tr>
   <tr><td>🎲 <b>Surprise Me</b></td><td>Picks a random live stream: over 30 hidden YouTube streams (lofi, jazz, piano, ambient, synthwave and bossa nova) plus well liked internet radio stations from Radio Browser.</td></tr>
-  <tr><td>⭐ <b>Favourites</b></td><td>Save any station, rename it, and shuffle between your favourites.</td></tr>
+  <tr><td>⭐ <b>Favourites</b></td><td>Save any station, rename it, shuffle between your favourites, and choose which station it opens on.</td></tr>
   <tr><td>🔗 <b>Add your own</b></td><td>Paste in any YouTube live stream or internet radio address and it joins your favourites.</td></tr>
   <tr><td>👤 <b>No login</b></td><td>No YouTube or other account needed. Install it and press play.</td></tr>
   <tr><td>⬆️ <b>Updates itself</b></td><td>Checks for a new version once a week, and installs it with one click.</td></tr>
@@ -65,7 +65,7 @@ If you open StreamFM straight from the disk image, or from anywhere outside Appl
 
 ## Stations
 
-StreamFM only plays live streams of focus and chill music. It is a radio, not a music player. It plays Claude FM out of the box. Right click the menu bar icon and open **Stations** for more:
+StreamFM only plays live streams of focus and chill music. It is a radio, not a music player. It plays Claude FM out of the box, and you can make any station your default instead. Right click the menu bar icon and open **Stations** for more:
 
 | Station | Music |
 |---|---|
@@ -92,6 +92,7 @@ Every station has its own little menu. So does the **Playing:** line at the top,
 | **Play** | Switches to that station |
 | **Add to Favourites** | Saves it under Favourites in the Stations menu |
 | **Rename…** | Gives a favourite a name of your choosing |
+| **Make Default Station** | StreamFM opens on that station from then on, instead of Claude FM |
 | **Remove from Random Choices** | Surprise Me and Shuffle skip it from now on |
 | **Open in YouTube** or **Open Station Website** | Opens the stream or the station's website in your browser, and pauses StreamFM if it's playing that station, so it doesn't play twice |
 
@@ -111,6 +112,7 @@ Surprise Me always keeps at least 10 streams to choose from. Changed your mind? 
 | Random favourite | Right click → **Stations** → **Shuffle Favourites** |
 | Add your own stream | Right click → **Stations** → **Add Stream…** |
 | Save, rename or skip a station | Right click → **Stations** → the station's own menu |
+| Choose the station it opens on | Right click → **Stations** → the station's own menu → **Make Default Station** |
 | Bring back skipped stations | Right click → **Stations** → **Undo Removing…** or **Reset Random Choices** |
 | Update | Right click → **Check for Updates…** |
 | Start with your Mac | Right click → **Open at Login** |
