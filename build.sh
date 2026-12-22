@@ -4,7 +4,7 @@
 # Needs only Apple's Command Line Tools (xcode-select --install).
 set -euo pipefail
 
-APP_VERSION="2.4.2"
+APP_VERSION="2.4.3"
 VIDEO_ID="tRsQsTMvPNg"
 APP_NAME="StreamFM"
 DEST="${1:-/Applications}"
